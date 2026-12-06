@@ -306,15 +306,103 @@ export default function Home() {
     return matchesStatus && matchesQuery;
   });
 
-    const [userRole, setUserRole] = useState<UserRole>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('nexus_flow_role');
-      if (saved === 'manager' || saved === 'technician') return saved;
-    }
-    return 'manager';
-  });
 
-    const handleRoleChange = (nextRole: UserRole) => {
+  useEffect(() => {
+    const userId = authSession?.user?.id;
+    if (!userId) {
+      setDbRole('technician');
+      setUserRole('technician');
+      setRoleLoaded(false);
+      return;
+    }
+
+    let active = true;
+    setRoleLoaded(false);
+
+    (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', userId)
+          .maybeSingle();
+
+        if (!active) return;
+        if (error) {
+          console.error('Failed to load profile role:', error.message);
+          setDbRole('technician');
+          setUserRole('technician');
+          setRoleLoaded(true);
+          return;
+        }
+
+        const realRole: UserRole =
+          data?.role === 'manager' || data?.role === 'technician'
+            ? data.role
+            : 'technician';
+
+        setDbRole(realRole);
+
+        if (realRole === 'technician') {
+          // טכנאי נעול תמיד לתפקיד טכנאי ולא יכול לעבור למנהל
+          if (typeof window !== 'undefined') {
+            localStorage.removeItem('nexus_flow_role');
+          }
+          setUserRole('technician');
+          setActiveTab((prevTab) =>
+            canAccessTab('technician', String(prevTab))
+              ? prevTab
+              : (getDefaultTabForRole('technician') as any)
+          );
+        } else {
+          // מנהל יכול לבדוק זמנית תצוגת טכנאי, אך ברירת המחדל שלו היא תמיד manager
+          const savedPreview =
+            typeof window !== 'undefined'
+              ? localStorage.getItem('nexus_flow_role')
+              : null;
+          const initialManagerView: UserRole =
+            savedPreview === 'manager' || savedPreview === 'technician'
+              ? savedPreview
+              : 'manager';
+
+          setUserRole(initialManagerView);
+          setActiveTab((prevTab) =>
+            canAccessTab(initialManagerView, String(prevTab))
+              ? prevTab
+              : (getDefaultTabForRole(initialManagerView) as any)
+          );
+        }
+
+        setRoleLoaded(true);
+      } catch (err) {
+        console.error('Error loading user profile:', err);
+        if (active) {
+          setDbRole('technician');
+          setUserRole('technician');
+          setRoleLoaded(true);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [authSession?.user?.id]);    const [dbRole, setDbRole] = useState<UserRole>('technician');
+  const [roleLoaded, setRoleLoaded] = useState<boolean>(false);
+  const [userRole, setUserRole] = useState<UserRole>('technician');
+
+  const handleRoleChange = (nextRole: UserRole) => {
+    // רק משתמש שהתפקיד האמיתי שלו ב-profiles הוא 'manager' רשאי להחליף תצוגה לבדיקה
+    if (dbRole !== 'manager') {
+      setUserRole('technician');
+      setActiveTab((prevTab) =>
+        canAccessTab('technician', String(prevTab))
+          ? prevTab
+          : (getDefaultTabForRole('technician') as any)
+      );
+      return;
+    }
+
     setUserRole(nextRole);
     if (typeof window !== 'undefined') {
       localStorage.setItem('nexus_flow_role', nextRole);
@@ -338,7 +426,7 @@ export default function Home() {
   return (
     <main dir="rtl" className="min-h-screen bg-gray-900 text-gray-100 p-4 md:p-8 font-sans">
       <div className="max-w-6xl mx-auto">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-2"><div className="flex items-center gap-2 text-xs text-gray-400"><span>מחובר כ: <strong className="text-gray-200">{authSession?.user?.email}</strong></span><button type="button" onClick={handleLogout} className="px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-200 transition cursor-pointer">התנתק</button></div><RoleSwitcher role={userRole} onChangeRole={handleRoleChange} /></div>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2"><div className="flex items-center gap-2 text-xs text-gray-400"><span>מחובר כ: <strong className="text-gray-200">{authSession?.user?.email}</strong></span><button type="button" onClick={handleLogout} className="px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-200 transition cursor-pointer">התנתק</button></div>{roleLoaded && dbRole === 'manager' && <RoleSwitcher role={userRole} onChangeRole={handleRoleChange} />}</div>
         <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6 border-b border-gray-800 pb-5">
 <div>
             <h1 className="text-2xl md:text-3xl font-bold text-cyan-400">NEXUS FLOW - ניהול שירות ברי מים</h1>
